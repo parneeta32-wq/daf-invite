@@ -4,25 +4,27 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>DAF 2027 · You're invited</title>
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#0a0408;color:#fff;font-family:system-ui,sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:system-ui,sans-serif}
 #ar{position:fixed;inset:0}
-.panel{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:#0a0408;z-index:10}
+#hint{position:fixed;left:0;right:0;bottom:calc(36px + env(safe-area-inset-bottom));text-align:center;z-index:5;font-size:17px;font-weight:600;text-shadow:0 0 6px #000;padding:0 20px}
+#frame{position:fixed;left:11%;right:11%;top:14%;bottom:16%;z-index:4;pointer-events:none}
+#frame i{position:absolute;width:34px;height:34px;border:3px solid #fff;opacity:.9}
+#frame i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0}
+#frame i:nth-child(2){right:0;top:0;border-left:0;border-bottom:0}
+#frame i:nth-child(3){left:0;bottom:0;border-right:0;border-top:0}
+#frame i:nth-child(4){right:0;bottom:0;border-left:0;border-top:0}
+#retry{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center;background:#0a0408;z-index:10}
 button{border:0;border-radius:999px;padding:16px 30px;font-size:18px;font-weight:700;background:#fd3002;color:#fff}
-button.ghost{background:none;border:1px solid #777;font-weight:400;font-size:15px}
-#hint{position:fixed;left:0;right:0;bottom:calc(28px + env(safe-area-inset-bottom));text-align:center;z-index:5;font-size:17px;text-shadow:0 0 6px #000;display:none}
-#solo{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none;z-index:8}
 [hidden]{display:none!important}
 </style>
 <div id="ar"></div>
-<div class="panel" id="start">
-  <h1>YOU'RE INVITED</h1>
-  <p id="msg">Tap, allow the camera, then point it at the whole poster.</p>
-  <button id="go">Start camera</button>
-  <button id="watch" class="ghost">No camera? Watch the loop</button>
+<div id="frame"><i></i><i></i><i></i><i></i></div>
+<div id="hint">Opening camera…</div>
+<div id="retry" hidden>
+  <p>Allow the camera to see the artwork move.<br>If it stays blocked, open this page in Safari or Chrome.</p>
+  <button id="again">Try again</button>
 </div>
-<div id="hint">Fit the whole poster in the frame</div>
-<video id="solo" src="loop.mp4" loop muted playsinline preload="none" controls></video>
-<video id="loop" src="loop.mp4" loop muted playsinline preload="auto" crossorigin="anonymous" hidden></video>
+<video id="loop" src="loop.mp4" loop muted playsinline autoplay preload="auto" crossorigin="anonymous" style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none"></video>
 <script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
 <script type="module">
 import * as THREE from 'three';
@@ -30,28 +32,30 @@ import {MindARThree} from './lib/mindar-image-three.prod.js';
 const $=id=>document.getElementById(id), video=$('loop');
 // poster height / width, and the part of the poster the video covers
 const R=2480/1748, C=[0,0,1,1];
-$('watch').onclick=()=>{ $('start').hidden=true; const s=$('solo'); s.style.display='block'; s.play(); };
-$('go').onclick=async()=>{
-  $('go').disabled=true; $('msg').textContent='Loading…';
-  try{
-    await video.play(); video.pause();           // unlocks playback on iPhone
-    const mindar=new MindARThree({container:$('ar'),imageTargetSrc:'./targets.mind',uiScanning:'no',uiLoading:'no',
-      filterMinCF:0.0005,filterBeta:0.01,warmupTolerance:3,missTolerance:12});
-    const {renderer,scene,camera}=mindar;
-    const map=new THREE.VideoTexture(video); map.colorSpace=THREE.SRGBColorSpace;
-    const alphaMap=await new THREE.TextureLoader().loadAsync('./mask.png');
-    const plane=new THREE.Mesh(new THREE.PlaneGeometry(C[2]-C[0],(C[3]-C[1])*R),
-      new THREE.MeshBasicMaterial({map,alphaMap,transparent:true,toneMapped:false}));
+let found=0;
+const play=()=>video.play().catch(()=>{ if(found) $('hint').textContent='Tap the screen to play'; });
+addEventListener('pointerdown',play);            // only needed if the phone blocks autoplay (low power mode)
+$('again').onclick=()=>location.reload();
+try{
+  const mindar=new MindARThree({container:$('ar'),imageTargetSrc:'./targets.mind',uiScanning:'no',uiLoading:'no',
+    filterMinCF:0.0005,filterBeta:0.01,warmupTolerance:3,missTolerance:12});
+  const {renderer,scene,camera}=mindar;
+  const map=new THREE.VideoTexture(video); map.colorSpace=THREE.SRGBColorSpace;
+  const alphaMap=await new THREE.TextureLoader().loadAsync('./mask.png');
+  const geo=new THREE.PlaneGeometry(C[2]-C[0],(C[3]-C[1])*R);
+  const mat=new THREE.MeshBasicMaterial({map,alphaMap,transparent:true,toneMapped:false});
+  // target 0 is the poster with the QR code, target 1 is the artwork without it
+  for(const i of [0,1]){
+    const plane=new THREE.Mesh(geo,mat);
     plane.position.set((C[0]+C[2])/2-0.5,(0.5-(C[1]+C[3])/2)*R,0);
-    const anchor=mindar.addAnchor(0); anchor.group.add(plane);
-    anchor.onTargetFound=()=>{ video.play(); $('hint').style.display='none'; document.body.dataset.found='1'; };
-    anchor.onTargetLost=()=>{ video.pause(); $('hint').style.display='block'; document.body.dataset.found='0'; };
-    await mindar.start();
-    $('start').hidden=true; $('hint').style.display='block';
-    renderer.setAnimationLoop(()=>renderer.render(scene,camera));
-  }catch(e){
-    console.error(e); $('go').disabled=false;
-    $('msg').textContent='The camera did not start. Open this page in Safari or Chrome and allow the camera.';
+    const anchor=mindar.addAnchor(i); anchor.group.add(plane);
+    anchor.onTargetFound=()=>{ found++; play(); $('hint').textContent=''; $('frame').hidden=true; document.body.dataset.found='1'; };
+    anchor.onTargetLost=()=>{ found=Math.max(0,found-1); if(!found){ video.pause(); $('hint').textContent='Point at the whole artwork'; $('frame').hidden=false; document.body.dataset.found='0'; } };
   }
-};
+  await mindar.start();
+  $('hint').textContent='Point at the whole artwork';
+  renderer.setAnimationLoop(()=>renderer.render(scene,camera));
+}catch(e){
+  console.error(e); $('retry').hidden=false;
+}
 </script>
